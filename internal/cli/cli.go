@@ -30,6 +30,7 @@ func operation(restore bool) *cobra.Command {
 	f.StringVar(&opts.Location, flag, "", "Exact backup directory (local path or ssh://alias/absolute/path)")
 	cmd.MarkFlagRequired(flag)
 	f.StringVar(&opts.Host, "cvat-host", "", "SSH alias of the CVAT host (default: local)")
+	f.BoolVar(&opts.SSHPassword, "ssh-password", false, "Prompt for a password per SSH host (direct connections, requires ~/.ssh/known_hosts)")
 	f.StringVar(&opts.Project, "project", "", "Select a Compose project by name")
 	f.StringVar(&opts.Directory, "project-directory", "", "Absolute project directory on the CVAT host")
 	f.StringArrayVarP(&opts.Files, "file", "f", nil, "Compose file on the CVAT host, in merge order (repeatable)")

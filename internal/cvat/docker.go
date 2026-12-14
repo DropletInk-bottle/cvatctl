@@ -19,9 +19,11 @@ import (
 	"github.com/kballard/go-shellquote"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+	"golang.org/x/crypto/ssh"
 )
 
 type engine struct {
+	conn *ssh.Client
 	host string
 	api  *client.Client
 	log  io.Writer
@@ -32,21 +34,25 @@ func (e *engine) command(dir string, args ...string) (string, []string) {
 	if e.host == "" {
 		return "docker", args
 	}
+	return "ssh", []string{"-T", "--", e.host, remoteCommand(dir, args...)}
+}
+
+func remoteCommand(dir string, args ...string) string {
 	command := "exec " + shellquote.Join(append([]string{"docker"}, args...)...)
 	if dir != "" {
 		command = "cd " + shellquote.Join(dir) + " && " + command
 	}
-	return "ssh", []string{"-T", "--", e.host, command}
+	return command
 }
 
 // newEngine connects the Moby client through the same Docker context used by Compose.
-func newEngine(host string, log io.Writer) (*engine, error) {
-	if host != "" && !aliasPattern.MatchString(host) {
-		return nil, fmt.Errorf("invalid SSH alias %q", host)
-	}
-	e := &engine{host: host, log: log}
+func newEngine(host string, conn *ssh.Client, log io.Writer) (*engine, error) {
+	e := &engine{host: host, log: log, conn: conn}
 	cmd, args := e.command("", "system", "dial-stdio")
 	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if conn != nil {
+			return e.dialSSH()
+		}
 		return commandconn.New(ctx, cmd, args...)
 	}
 	api, err := client.New(client.WithHost("tcp://docker.invalid:2375"), client.WithDialContext(dial))
@@ -56,6 +62,20 @@ func newEngine(host string, log io.Writer) (*engine, error) {
 
 // run runs Docker on the CVAT host, keeping command output separate from diagnostics.
 func (e *engine) run(ctx context.Context, dir string, in io.Reader, out io.Writer, args ...string) error {
+	if e.conn != nil {
+		s, err := e.conn.NewSession()
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		stop := context.AfterFunc(ctx, func() { s.Close() })
+		defer stop()
+		s.Stdin, s.Stdout, s.Stderr = in, out, e.log
+		if err := s.Run(remoteCommand(dir, args...)); err != nil {
+			return fmt.Errorf("docker %s: %w", args[0], err)
+		}
+		return nil
+	}
 	cmdName, argv := e.command(dir, args...)
 	cmd := exec.CommandContext(ctx, cmdName, argv...)
 	if e.host == "" {

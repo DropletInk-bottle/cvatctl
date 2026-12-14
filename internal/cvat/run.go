@@ -9,23 +9,51 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
+
+	"golang.org/x/crypto/ssh"
 )
 
 type Options struct {
 	Location, Host, Project, Directory string
 	Files                              []string
 	Restart, Yes                       bool
+	SSHPassword                        bool
 }
 
 // Run opens both endpoints, discovers the selected deployment, and runs one backup or restore.
 func Run(ctx context.Context, opts Options, restore bool, in io.Reader, out, log io.Writer) (result error) {
-	store, err := openStorage(ctx, opts.Location, log)
+	loc, err := parseLocation(opts.Location, runtime.GOOS)
+	if err != nil {
+		return err
+	}
+	if opts.Host != "" && !aliasPattern.MatchString(opts.Host) {
+		return fmt.Errorf("invalid SSH alias %q", opts.Host)
+	}
+	clients := make(map[string]*ssh.Client)
+	if opts.SSHPassword {
+		for _, host := range []string{opts.Host, loc.host} {
+			if host == "" || clients[host] != nil {
+				continue
+			}
+			c, err := passwordClient(ctx, host, in, log)
+			if err != nil {
+				return fmt.Errorf("SSH login to %s: %w", host, err)
+			}
+			defer c.Close()
+			clients[host] = c
+		}
+		if len(clients) == 0 {
+			return errors.New("--ssh-password requires a remote CVAT host or backup directory")
+		}
+	}
+	store, err := openStorage(ctx, loc, clients[loc.host], log)
 	if err != nil {
 		return err
 	}
 	defer store.close()
-	docker, err := newEngine(opts.Host, log)
+	docker, err := newEngine(opts.Host, clients[opts.Host], log)
 	if err != nil {
 		return err
 	}

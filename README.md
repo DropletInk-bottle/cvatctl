@@ -31,6 +31,18 @@ To specify the SSH username explicitly, use `user@host` for `--cvat-host` and `u
 cvatctl backup --cvat-host username@192.0.2.10 --to username@192.0.2.10:/backups/run-001
 ```
 
+## SSH passwords
+
+For a password login, first connect with `ssh username@192.0.2.10` and verify the server fingerprint so its key is saved in `~/.ssh/known_hosts`. Exit that session and run the backup from an interactive terminal on the controller.
+
+```sh
+cvatctl backup --ssh-password --cvat-host username@192.0.2.10 --to ./backups/run-001 --restart
+```
+
+Backup and restore both accept `--ssh-password`. Enter the password at the hidden prompt. The flag applies to all remote endpoints. Use the same `user@host` spelling for CVAT and storage to share one login.
+
+This mode uses `ssh -G` to resolve the username, hostname and port, then connects directly using SSH password authentication. It requires the server key in `~/.ssh/known_hosts`. Omit the flag for normal OpenSSH behavior, including SSH keys, jump hosts and custom SSH configuration.
+
 ## Compose discovery and restart
 
 The tool inspects the project, working-directory, and ordered config-file labels on existing containers, including stopped containers. You can run it from any directory. Use `--project` when more than one CVAT deployment exists. To override the discovered configuration, supply paths on the CVAT host. Relative `-f` paths resolve from the project directory.

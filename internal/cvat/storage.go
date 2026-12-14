@@ -12,14 +12,13 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 
 	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
 )
 
-// SSH aliases are passed verbatim to OpenSSH, which owns authentication,
-// proxy jumps and host-key verification.
+// Only allow host arguments, never OpenSSH options.
 var aliasPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._@-]*$`)
 
 type location struct{ host, dir string }
@@ -53,14 +52,18 @@ type storage struct {
 	process *exec.Cmd
 }
 
-// openStorage opens the backup directory endpoint, starting an OpenSSH SFTP session for remote storage.
-func openStorage(ctx context.Context, s string, log io.Writer) (*storage, error) {
-	loc, err := parseLocation(s, runtime.GOOS)
-	if err != nil {
-		return nil, err
-	}
+// openStorage opens a local directory or an SFTP session.
+func openStorage(ctx context.Context, loc location, conn *ssh.Client, log io.Writer) (*storage, error) {
 	b := &storage{location: loc}
 	if loc.host == "" {
+		return b, nil
+	}
+	if conn != nil {
+		client, err := sftp.NewClient(conn, sftp.UseConcurrentWrites(true))
+		if err != nil {
+			return nil, fmt.Errorf("open SFTP session on %s: %w", loc.host, err)
+		}
+		b.client = client
 		return b, nil
 	}
 	cmd := exec.CommandContext(ctx, "ssh", "-T", "-s", "--", loc.host, "sftp")
@@ -94,6 +97,8 @@ func openStorage(ctx context.Context, s string, log io.Writer) (*storage, error)
 func (b *storage) close() {
 	if b.client != nil {
 		b.client.Close()
+	}
+	if b.process != nil {
 		b.process.Wait()
 	}
 }
